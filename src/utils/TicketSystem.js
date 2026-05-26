@@ -207,14 +207,14 @@ const buildPostCloseControls = () => {
 
 const buildPostCloseEmbed = () => {
     return new EmbedBuilder()
-        .setColor('#7C3AED')
+        .setColor('#D4AF37')
         .setTitle('Support team ticket controls')
         .setTimestamp();
 };
 
 const buildTicketEmbed = (category, user) => {
     return new EmbedBuilder()
-        .setColor('#7C3AED')
+        .setColor('#D4AF37')
         .setTitle(`${category.name} Ticket`)
         .setDescription('Thank you for reaching out. A staff member will assist you soon.')
         .addFields(

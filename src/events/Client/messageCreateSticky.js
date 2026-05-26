@@ -33,7 +33,7 @@ const deletePreviousSticky = async (channel, key) => {
 
 const sendGeneralSticky = async (channel) => {
     const embed = new EmbedBuilder()
-        .setColor('#7C3AED')
+        .setColor('#D4AF37')
         .setTitle('✦ Community Reminder')
         .setDescription([
         `Please follow the rules in <#${config.rulesChannelId}>.`,
@@ -49,7 +49,7 @@ const sendGeneralSticky = async (channel) => {
 
 const sendTradeSticky = async (channel) => {
     const embed = new EmbedBuilder()
-        .setColor('#7C3AED')
+        .setColor('#D4AF37')
         .setTitle('Trade Access')
         .setDescription([
             'React this message to gain access.',

@@ -50,7 +50,7 @@ module.exports = new ApplicationCommand({
 
         const categories = getTicketCategories();
         const embed = new EmbedBuilder()
-            .setColor('#7C3AED')
+            .setColor('#D4AF37')
             .setTitle('How can I help you today, Adventurer?')
             .setDescription('If you want to open a ticket, please click on the button corresponding to the type of ticket you wish to open.')
             .addFields(categories.map((category, index) => ({

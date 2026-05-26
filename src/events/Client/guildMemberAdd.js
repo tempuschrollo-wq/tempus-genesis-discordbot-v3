@@ -31,7 +31,7 @@ module.exports = new Event({
         if (welcomeImageUrl) {
             payload.embeds = [
                 new EmbedBuilder()
-                    .setColor('#7C3AED')
+                    .setColor('#D4AF37')
                     .setImage(welcomeImageUrl)
                     .setFooter({ text: 'Tempus Genesis • Receptionist System' })
                     .setTimestamp()
