@@ -1,157 +1,66 @@
-# <samp>DiscordJS-V14-Bot-Template</samp> v3
+# Tempus Genesis Discord Bot v3
 
-A Discord bot commands, components and events handler based on **discord.js v14** and fully written in JavaScript.
+A premium Discord community management bot for Tempus Genesis, built with discord.js v14.
 
-Did you like the project? Click on the star button (⭐️) right above your screen, thank you!
+This is a private portfolio and community operations project focused on branded onboarding, staff workflows, and server support automation.
 
 ## Features
-- Updated to the latest version of [discord.js v14.x](https://github.com/discordjs/discord.js/releases).
-- Supports all possible type of commands.
-    - Message commands.
-    - Application commands:
-        - Chat Input
-        - User context
-        - Message context
-- Handles components.
-    - Buttons
-    - Select menus
-    - Modals
-    - Autocomplete
-- Easy and simple to use.
-- Advanced command options.
-- Simple Database included (YAML).
 
-## Commands, Components, and Events structure:
-### Message commands:
+- Branded bot profile and presence
+- Receptionist-style welcome message
+- Premium welcome banner embed
+- Multi-category ticket panel
+- Private ticket channels
+- Staff-only claim, close, reopen, and delete controls
+- Founder/Moderator role-based permissions
+- Config-driven channel and role IDs
 
-[`Partial`](https://www.typescriptlang.org/docs/handbook/utility-types.html#partialtype).<br>
-`Awaitable` means the function might be **async**.
+## Tech Stack
 
-```ts
-new MessageCommand({
-    command: {
-        name: string, // The command name
-        description?: string, // The command description (optional)
-        aliases?: string[], // The command aliases (optional)
-        permissions?: PermissionResolvable[], // The command permissions (optional)
-    },
-    options?: Partial<{
-        cooldown: number, // The command cooldown, in milliseconds
-        botOwner: boolean, // Bot owner can only run it? (true = yes, false = no)
-        guildOwner: boolean, // Guild owner can only run it? (true = yes, false = no)
-        botDevelopers: boolean, // Bot developers can only run it? (true = yes, false = no)
-        nsfw: boolean // The command contains NSFW content? (true = yes, false = no)
-    }>,
-    run: Awaitable<(client: DiscordBot, message: Message, args: string[]) => void> // The main function to execute the command
-});
-```
-
-### Application commands (Chat input, User context, Message context):
-
-[`APIApplicationCommand`](https://discord.com/developers/docs/interactions/application-commands#application-command-object-application-command-structure), [`Partial`](https://www.typescriptlang.org/docs/handbook/utility-types.html#partialtype).<br>
-`Awaitable` means the function might be **async**.
-
-```ts
-new ApplicationCommand({
-    command: APIApplicationCommand,
-    options?: Partial<{
-        cooldown: number, // The command cooldown, in milliseconds
-        botOwner: boolean, // Bot owner can only run it? (true = yes, false = no)
-        guildOwner: boolean, // Guild owner can only run it? (true = yes, false = no)
-        botDevelopers: boolean, // Bot developers can only run it? (true = yes, false = no)
-    }>,
-    run: Awaitable<(client: DiscordBot, interaction: Interaction) => void> // The main function to execute the command
-});
-```
-
-### Components:
-#### Autocomplete:
-
-`Awaitable` means the function might be **async**.
-
-```ts
-new AutocompleteComponent({
-    commandName: string,
-    run: Awaitable<(client: DiscordBot, interaction: AutocompleteInteraction) => void> // The main function to execute the command
-});
-```
-
-#### Buttons, Select Menus, and Modals:
-
-[`Partial`](https://www.typescriptlang.org/docs/handbook/utility-types.html#partialtype).<br>
-`Awaitable` means the function might be **async**.
-
-```ts
-new Component({
-    customId: string,
-    type: 'modal' | 'select' | 'button',
-    options?: Partial<{
-        public: boolean // Other users can use the main interaction author button/select? (true = yes, false = no)
-    }>
-    run: Awaitable<(client: DiscordBot, interaction: Interaction) => void> // The main function to execute the command
-});
-```
-
-### Events:
-
-`Awaitable` means the function might be **async**.<br>
-`K` is a type parameter, extends `keyof ClientEvents`.
-
-```ts
-new Event({
-    event: K,
-    once?: boolean, // The event can only happen once? (true = yes, false = no)
-    run: Awaitable<(client: DiscordBot, ...args: ClientEvents[K]) => void>
-});
-```
-
-## Dependencies
-- **colors** → latest
-- **discord.js** → 14.13.0 or newer
-- **dotenv** → latest
-- **quick-yaml.db** → latest
-
-> [!NOTE]
-> **Node.js v16.11.0** or newer is required to run **discord.js**.
+- Node.js
+- discord.js v14
+- JavaScript
 
 ## Setup
-1. Install a code editor ([Visual Studio Code](https://code.visualstudio.com/Download) for an example).
-2. Download this project as a **.zip** file: [Download](https://github.com/TFAGaming/DiscordJS-V14-Bot-Template/archive/refs/heads/main.zip)
-3. Extract the **.zip** file into a normal folder.
-4. Open your code editor, click on **Open Folder**, and select the new created folder.
-5. Rename the following files:
 
-- `src/example.config.js` → `src/config.js`: Used for handler configuration.
-- `.env.example` → `.env`: Used for secrets, like the Discord bot token.
-- `example.database.yml` → `database.yml`: Used as a main file for the database.
-- `example.terminal.log` → `terminal.log`: Used as a clone of terminal (to save previous terminal messages).
+1. Install dependencies:
 
-6. Fill all the required values in **config.js** and **.env**.
+```bash
+npm install
+```
 
-> [!CAUTION]
-> Please remember not to share your Discord bot token! This will give access to attackers to do anything they want with your bot, so please keep the token in a safe place, which is the **.env** file.
+2. Create a `.env` file in the project root:
 
-7. Initialize a new project: `npm init` (To skip every step, do `npm init -y`).
-8. Install all [required dependencies](#dependencies): `npm install colors discord.js dotenv quick-yaml.db`
+```env
+CLIENT_TOKEN=your_discord_bot_token_here
+```
 
-9. Run the command `node .` or `npm run start` to start the bot.
-10. Enjoy! The bot should be online.
+3. Configure channel IDs, role IDs, and feature settings in:
 
-## Contributing
-Feel free to fork the repository and submit a new pull request if you wish to contribute to this project.
+```text
+src/config.js
+```
 
-Before you submit a pull request, ensure you tested it and have no issues. Also, keep the same coding style, which means don't use many unnecessary spaces or tabs.
+4. Start the bot:
 
-Thank you to all the people who contributed to **DiscordJS-V14-Bot-Template**!
+```bash
+npm run start
+```
 
-<img src="https://contrib.rocks/image?repo=TFAGaming/DiscordJS-V14-Bot-Template">
+or:
 
-## Support
-Join our Discord server if you have any questions to ask, or if you have a problem with this project, you can go to the [issues section](https://github.com/TFAGaming/DiscordJS-V14-Bot-Template/issues) and submit a new issue.
+```bash
+node .
+```
 
-<a href="https://discord.gg/E6VFACWu5V">
-  <img src="https://discord.com/api/guilds/918611797194465280/widget.png?style=banner3">
-</a>
+## Environment Safety
 
-## License
-[**GPL-3.0**](./LICENSE), General Public License v3
+Never commit `.env` or share your Discord bot token. The token gives full access to the bot account and should stay private.
+
+## Project Notes
+
+This bot is tailored for Tempus Genesis community operations. It keeps the original DiscordJS-V14-Bot-Template handler structure while adding production-style features for welcome flow, branded presence, and support ticket management.
+
+## Credit
+
+Built from DiscordJS-V14-Bot-Template.
