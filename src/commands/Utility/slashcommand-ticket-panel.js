@@ -14,6 +14,8 @@ const {
     replyEphemeral
 } = require("../../utils/TicketSystem");
 
+const TICKET_PANEL_IMAGE_URL = 'https://media.discordapp.net/attachments/1303479444442316820/1509019088058318848/content.png?ex=6a17a70a&is=6a16558a&hm=e666a86d469296f984015b351fef3754e72a0fcfc8a227f98bab427aa93d3738&=&format=webp&quality=lossless&width=1392&height=464';
+
 module.exports = new ApplicationCommand({
     command: {
         name: 'ticket-panel',
@@ -57,6 +59,7 @@ module.exports = new ApplicationCommand({
                 name: `${index + 1}. ${category.name}`,
                 value: category.description
             })))
+            .setImage(TICKET_PANEL_IMAGE_URL)
             .setTimestamp();
 
         const row = new ActionRowBuilder().addComponents(

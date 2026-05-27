@@ -1,10 +1,13 @@
 const { EmbedBuilder } = require("discord.js");
 const Event = require("../../structure/Event");
 const config = require("../../config");
+const { assignJoinRoles } = require("../../utils/RoleSystem");
 
 module.exports = new Event({
     event: 'guildMemberAdd',
     run: async (__client__, member) => {
+        await assignJoinRoles(member);
+
         const welcomeChannelId = config.welcomeChannelId?.trim();
         if (!welcomeChannelId) return;
 
