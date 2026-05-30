@@ -239,6 +239,17 @@ const getGameRoleByCustomId = (customId) => {
     };
 };
 
+// Exported so other modules (e.g. /profile) can filter a member's roles down
+// to just the TG game roles. Resolves each role id from config at call time.
+const getGameRoles = () => {
+    return GAME_ROLE_BUTTONS.map((button) => ({
+        key: button.customId,
+        label: button.label,
+        roleId: config[button.roleConfigKey],
+        emoji: button.emoji
+    }));
+};
+
 module.exports = {
     ROLE_BUTTON_IDS,
     buildGameRolePanel,
@@ -248,5 +259,6 @@ module.exports = {
     replyEphemeral,
     toggleRole,
     assignJoinRoles,
-    getGameRoleByCustomId
+    getGameRoleByCustomId,
+    getGameRoles
 };
