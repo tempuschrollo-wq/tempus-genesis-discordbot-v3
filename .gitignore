@@ -6,3 +6,7 @@ src/config.js
 .env
 database.yml
 terminal.log
+
+# Live trust-system data (must never be committed; lives on the VPS)
+src/data/*.json
+src/data/*.corrupt-*.json
