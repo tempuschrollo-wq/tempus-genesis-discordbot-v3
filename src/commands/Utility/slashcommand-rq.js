@@ -16,11 +16,10 @@ module.exports = new ApplicationCommand({
         options: [
             {
                 name: 'type',
-                description: 'Choose which RavenQuest section to view.',
+                description: 'Section to view. Defaults to the full snapshot.',
                 type: 3,
-                required: true,
+                required: false,
                 choices: [
-                    { name: 'call', value: 'call' },
                     { name: 'all', value: 'all' },
                     { name: 'monolith', value: 'monolith' },
                     { name: 'quest', value: 'quest' },
@@ -40,12 +39,13 @@ module.exports = new ApplicationCommand({
         await interaction.deferReply();
 
         try {
-            const type = interaction.options.getString('type');
-            const dashboard = type === 'all' || type === 'call'
+            // type is optional: bare /rq and /rq all both show the full snapshot.
+            const type = interaction.options.getString('type') || 'all';
+            const dashboard = type === 'all'
                 ? await getRavenGuardianDashboard()
                 : await getRavenGuardianSectionDashboard(type);
 
-            if (type === 'all' || type === 'call') {
+            if (type === 'all') {
                 logRavenGuardianDashboardSummary(dashboard, `/rq ${type}`);
             }
 

@@ -1015,25 +1015,79 @@ const getSectionRenderState = (dashboard, section) => {
     };
 };
 
+// Length of the Monolith war / pre-war window. The Monolith is treated as
+// "active" only for this short window starting at a spawn time, NOT for the
+// whole scheduled slot.
+const MONOLITH_WAR_WINDOW_MS = 30 * 60 * 1000;
+
+// IMPORTANT: Monolith timings are computed from a LOCAL schedule
+// (getMonolithTimes / MONOLITH_SCHEDULE), not from the RavenGuardian API. That
+// table is still pending verification against the reference site, so we
+// deliberately AVOID showing a long "Active now" block: a scheduled slot is 3h
+// long, but we only consider the Monolith active during the short ~30 min war
+// window that begins at the slot start. Outside that window we render the
+// reference-style "Next Monolith" + "After next" countdowns. This prevents the
+// false "Active now" that the rest of a scheduled slot used to produce, while
+// leaving the schedule values (and therefore the role-ping alert) unchanged.
+const getMonolithRenderState = (monolith, now = new Date()) => {
+    const activeSlot = monolith?.active || null;
+    const next = monolith?.next || null;
+    const afterNext = monolith?.afterNext || null;
+    const slotStart = getValidDate(activeSlot?.start);
+
+    const warEnd = slotStart ? new Date(slotStart.getTime() + MONOLITH_WAR_WINDOW_MS) : null;
+    const inWarWindow = Boolean(warEnd && now >= slotStart && now < warEnd);
+
+    let reason;
+    if (inWarWindow) {
+        reason = 'now within war window (spawn start + 30m)';
+    } else if (activeSlot) {
+        reason = 'inside scheduled slot but past the 30m war window, showing next spawn';
+    } else {
+        reason = 'no active slot, showing next spawn';
+    }
+
+    return { activeSlot, next, afterNext, slotStart, warEnd, inWarWindow, reason };
+};
+
 const formatMonolithField = (monolith, result = null, now = new Date()) => {
-    const active = monolith?.active;
-    const next = monolith?.next;
+    const { activeSlot, next, afterNext, slotStart, warEnd, inWarWindow, reason } =
+        getMonolithRenderState(monolith, now);
     const lines = [];
 
-    if (active) {
+    if (inWarWindow) {
+        // A real end time exists here (the war window close), so "closes in" is honest.
         lines.push(
             '**Active now**',
-            ...(result?.cacheUsed ? getFreshnessLines(result, active.start) : ['Status: `Fresh`']),
-            `Ends in: ${formatCodeValue(formatCountdownTo(active.end, now))}`,
+            ...(result?.cacheUsed ? getFreshnessLines(result, slotStart) : ['Status: `Fresh`']),
+            `War window closes in: ${formatCodeValue(formatCountdownTo(warEnd, now))}`,
             `Next spawn in: ${formatCodeValue(formatCountdownTo(next?.start, now))}`
         );
     } else {
+        // Default, safe state: countdown to the next spawn rather than a possibly
+        // wrong "Active now". Matches the reference site's "Next Monolith" display.
         lines.push(
-            '**Not active**',
+            '**Next Monolith**',
             ...(result?.cacheUsed ? getFreshnessLines(result, next?.start) : ['Status: `Fresh`']),
-            `Starts in: ${formatCodeValue(formatCountdownTo(next?.start, now))}`
+            `Starts in: ${formatCodeValue(formatCountdownTo(next?.start, now))}`,
+            `After next: ${formatCodeValue(formatCountdownTo(afterNext?.start, now))}`
         );
     }
+
+    // Concise diagnostics so the real Monolith schedule can be confirmed from
+    // VPS logs. Never dump full payloads.
+    console.log('[Monolith Debug]', {
+        statusLabel: inWarWindow ? 'Active now' : 'Next Monolith',
+        active: inWarWindow,
+        activeSlotStart: slotStart ? slotStart.toISOString() : null,
+        warWindowEnd: warEnd ? warEnd.toISOString() : null,
+        startsIn: formatCountdownTo(next?.start, now),
+        endsIn: inWarWindow ? formatCountdownTo(warEnd, now) : null,
+        nextIn: formatCountdownTo(next?.start, now),
+        afterNextIn: formatCountdownTo(afterNext?.start, now),
+        reason,
+        cacheUsed: Boolean(result?.cacheUsed)
+    });
 
     return lines.join('\n');
 };
@@ -1129,19 +1183,31 @@ const formatRavenGuardianEmbed = (data) => {
 
 const formatRavenGuardianSectionEmbed = (dashboard, type = 'all') => {
     const normalizedType = type === 'call' ? 'all' : type;
-    const fields = buildRavenGuardianFields(dashboard, normalizedType);
-    const footerText = normalizedType === 'all'
-        ? 'Tempus Genesis • RavenQuest System • Use /rq call for the latest RavenQuest snapshot.'
-        : 'Tempus Genesis • RavenQuest System';
     const embed = new EmbedBuilder()
         .setColor('#D4AF37')
-        .setTitle(normalizedType === 'all' ? 'RavenQuest Snapshot' : fields[0]?.name || 'RavenQuest Snapshot')
-        .addFields(fields)
-        .setFooter({ text: footerText })
+        .setFooter({ text: 'Tempus Genesis • RavenQuest System' })
         .setTimestamp();
 
     if (normalizedType === 'all') {
-        embed.setDescription('Latest RavenQuest rotation snapshot.');
+        embed
+            .setTitle('RavenQuest Snapshot')
+            .setDescription('Latest RavenQuest rotation snapshot.')
+            .addFields(buildRavenGuardianFields(dashboard, 'all'));
+
+        return embed;
+    }
+
+    // Single section view: the section name is the embed title, and its body is
+    // the description. We do NOT also add it as a field, which previously made
+    // the heading (for example "⏳ Monolith") render twice.
+    const sections = buildRavenGuardianSectionMap(dashboard);
+    const key = getRavenGuardianFieldKeys(normalizedType)[0];
+    const section = sections[key];
+
+    if (section) {
+        embed.setTitle(section.name).setDescription(section.value);
+    } else {
+        embed.setTitle('RavenQuest Snapshot').setDescription('Section data is unavailable.');
     }
 
     return embed;
