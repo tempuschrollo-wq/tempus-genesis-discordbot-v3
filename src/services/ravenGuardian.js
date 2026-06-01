@@ -29,6 +29,11 @@ const RQ_GUILD_MEMBER_ROLE_ID = '1352760936427159664';
 const MONOLITH_ALERT_SCHEDULE = '* * * * *';
 const MONOLITH_ALERT_IMAGE_NAME = 'raven-monolith-alert.png';
 const MONOLITH_ALERT_IMAGE_PATH = path.join(__dirname, '..', 'assets', MONOLITH_ALERT_IMAGE_NAME);
+// Runtime state directory (gitignored via src/data/*.json). The last alerted
+// slot key is persisted here so a restart or deploy does NOT reset the duplicate
+// guard while a Monolith slot is still active.
+const MONOLITH_ALERT_STATE_DIR = path.join(__dirname, '..', 'data');
+const MONOLITH_ALERT_STATE_FILE = path.join(MONOLITH_ALERT_STATE_DIR, 'monolith-alert-state.json');
 const STALE_WARNING_MS = 12 * 60 * 60 * 1000;
 const STALE_CRITICAL_MS = 24 * 60 * 60 * 1000;
 let ravenGuardianSchedulerStarted = false;
@@ -36,6 +41,7 @@ let ravenGuardianSchedulerTask = null;
 let monolithAlertSchedulerStarted = false;
 let monolithAlertSchedulerTask = null;
 let lastMonolithAlertSlotKey = null;
+let monolithAlertStateLoaded = false;
 
 const SECTION_KEYS = {
     bossBounty: 'bossBounty',
@@ -1226,14 +1232,13 @@ const formatRavenGuardianFallbackEmbed = () => {
 };
 
 const formatMonolithAlertEmbed = ({ includeImage = true } = {}) => {
-    const roleMention = `<@&${RQ_GUILD_MEMBER_ROLE_ID}>`;
+    // The role ping lives only in the message content (see buildMonolithAlertPayload),
+    // never in the embed body, so the mention renders exactly once.
     const embed = new EmbedBuilder()
         .setColor('#D4AF37')
         .setTitle('⌛ Monolith has awakened')
         .setDescription([
-            roleMention,
-            '',
-            'The Monolith is active. The war window opens in about 30 minutes.',
+            'The Monolith is active. The war has begun!',
             '',
             'RQ Guild Members, prepare your route, gather your party, and be ready to contest the area.'
         ].join('\n'))
@@ -1241,11 +1246,6 @@ const formatMonolithAlertEmbed = ({ includeImage = true } = {}) => {
             {
                 name: 'Status',
                 value: 'Active',
-                inline: false
-            },
-            {
-                name: 'War Window',
-                value: 'About 30 minutes',
                 inline: false
             },
             {
@@ -1367,17 +1367,82 @@ const getMonolithAlertSlotKey = (activeSlot) => {
     return start.toISOString();
 };
 
-const runMonolithAlertCheck = async (client, now = new Date()) => {
+// Load the persisted last-alerted slot key once per process. This is what makes
+// the duplicate guard survive a restart/deploy: if the bot comes back up while
+// the same Monolith slot is still active, the persisted key prevents a re-alert.
+const loadMonolithAlertState = () => {
+    if (monolithAlertStateLoaded) return;
+    monolithAlertStateLoaded = true;
+
+    try {
+        if (fs.existsSync(MONOLITH_ALERT_STATE_FILE)) {
+            const parsed = JSON.parse(fs.readFileSync(MONOLITH_ALERT_STATE_FILE, 'utf8'));
+            lastMonolithAlertSlotKey = typeof parsed?.lastAlertedSlotKey === 'string'
+                ? parsed.lastAlertedSlotKey
+                : null;
+        }
+    } catch (err) {
+        console.warn('[Monolith Alert] Could not read alert state, starting fresh:', formatError(err));
+        lastMonolithAlertSlotKey = null;
+    }
+};
+
+// Atomic write (temp then rename) so a crash mid-write never corrupts the file.
+const persistMonolithAlertState = () => {
+    try {
+        if (!fs.existsSync(MONOLITH_ALERT_STATE_DIR)) {
+            fs.mkdirSync(MONOLITH_ALERT_STATE_DIR, { recursive: true });
+        }
+
+        const tmp = path.join(MONOLITH_ALERT_STATE_DIR, `monolith-alert-state.tmp-${process.pid}.json`);
+        fs.writeFileSync(tmp, JSON.stringify({ lastAlertedSlotKey: lastMonolithAlertSlotKey }, null, 2), 'utf8');
+        fs.renameSync(tmp, MONOLITH_ALERT_STATE_FILE);
+    } catch (err) {
+        console.warn('[Monolith Alert] Could not persist alert state:', formatError(err));
+    }
+};
+
+const setLastMonolithAlertSlotKey = (slotKey) => {
+    if (lastMonolithAlertSlotKey === slotKey) return;
+    lastMonolithAlertSlotKey = slotKey;
+    persistMonolithAlertState();
+};
+
+const runMonolithAlertCheck = async (client, now = new Date(), { force = false } = {}) => {
+    loadMonolithAlertState();
+
     const monolith = getMonolithTimes(now);
     const activeSlotKey = getMonolithAlertSlotKey(monolith.active);
 
-    if (!activeSlotKey) return false;
-    if (activeSlotKey === lastMonolithAlertSlotKey) return false;
+    // Force/test mode: bypass the duplicate guard. Only an explicit dev command
+    // should pass force, never the scheduler.
+    if (force) {
+        const sent = await sendMonolithActiveAlert(client);
+        if (sent && activeSlotKey) {
+            setLastMonolithAlertSlotKey(activeSlotKey);
+        }
+        console.log(`[Monolith Alert] ${sent ? 'sent' : 'failed'} slot ${activeSlotKey || 'forced-test'} (force)`);
+        return sent;
+    }
+
+    // Monolith left the active/pre-war state: clear the guard so the next slot
+    // can alert, then skip. (No write spam: setter is a no-op when already null.)
+    if (!activeSlotKey) {
+        setLastMonolithAlertSlotKey(null);
+        return false;
+    }
+
+    // Same slot already alerted, in this process or a previous one (persisted).
+    if (activeSlotKey === lastMonolithAlertSlotKey) {
+        console.log(`[Monolith Alert] skipped duplicate slot ${activeSlotKey}`);
+        return false;
+    }
 
     const sent = await sendMonolithActiveAlert(client);
 
     if (sent) {
-        lastMonolithAlertSlotKey = activeSlotKey;
+        setLastMonolithAlertSlotKey(activeSlotKey);
+        console.log(`[Monolith Alert] sent slot ${activeSlotKey}`);
     }
 
     return sent;
