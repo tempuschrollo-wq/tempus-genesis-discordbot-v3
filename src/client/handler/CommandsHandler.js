@@ -5,6 +5,18 @@ const DiscordBot = require('../DiscordBot');
 const ApplicationCommand = require('../../structure/ApplicationCommand');
 const MessageCommand = require('../../structure/MessageCommand');
 
+// Template / SDK demo slash commands that ship with the boilerplate. They have
+// no production value and must NOT be registered to Discord, otherwise they
+// clutter the public slash command menu for normal members. They are skipped
+// entirely on load (not added to the collection and not sent to Discord), so a
+// re-registration (PUT replaces the whole command set) removes them globally.
+// Listed by application command name.
+const UNREGISTERED_TEMPLATE_COMMANDS = new Set([
+    'autocomplete',
+    'components',
+    'show-modal'
+]);
+
 class CommandsHandler {
     client;
 
@@ -45,6 +57,11 @@ class CommandsHandler {
                     } else if (module.__type__ === 1) {
                         if (!module.command || !module.run) {
                             error('Unable to load the application command ' + file);
+                            continue;
+                        }
+
+                        if (UNREGISTERED_TEMPLATE_COMMANDS.has(module.command.name)) {
+                            info('Skipped template/testing command (not registered): ' + file);
                             continue;
                         }
 

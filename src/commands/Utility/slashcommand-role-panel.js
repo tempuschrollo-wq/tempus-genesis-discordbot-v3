@@ -1,4 +1,4 @@
-const { ChatInputCommandInteraction } = require("discord.js");
+const { ChatInputCommandInteraction, PermissionFlagsBits } = require("discord.js");
 const DiscordBot = require("../../client/DiscordBot");
 const ApplicationCommand = require("../../structure/ApplicationCommand");
 const config = require("../../config");
@@ -15,6 +15,10 @@ module.exports = new ApplicationCommand({
         name: 'role-panel',
         description: 'Send a Tempus Genesis role panel.',
         type: 1,
+        // Staff command: hidden from normal members in the menu. Members with
+        // Manage Server see it by default; other staff roles can be granted via
+        // Server Settings > Integrations. Runtime guard below still enforces access.
+        default_member_permissions: PermissionFlagsBits.ManageGuild.toString(),
         options: [
             {
                 name: 'type',

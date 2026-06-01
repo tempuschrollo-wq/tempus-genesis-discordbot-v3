@@ -1,4 +1,4 @@
-const { ChannelType, ChatInputCommandInteraction, EmbedBuilder, MessageFlags } = require("discord.js");
+const { ChannelType, ChatInputCommandInteraction, EmbedBuilder, MessageFlags, PermissionFlagsBits } = require("discord.js");
 const DiscordBot = require("../../client/DiscordBot");
 const ApplicationCommand = require("../../structure/ApplicationCommand");
 const config = require("../../config");
@@ -53,6 +53,10 @@ module.exports = new ApplicationCommand({
         name: 'embed',
         description: 'Send a custom Tempus Genesis embed.',
         type: 1,
+        // Staff command: hidden from normal members in the menu. Members with
+        // Manage Server see it by default; other staff roles can be granted via
+        // Server Settings > Integrations. Runtime guard below still enforces access.
+        default_member_permissions: PermissionFlagsBits.ManageGuild.toString(),
         options: [
             {
                 name: 'channel',

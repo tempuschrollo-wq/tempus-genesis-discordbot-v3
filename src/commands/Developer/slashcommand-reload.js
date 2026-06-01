@@ -8,6 +8,9 @@ module.exports = new ApplicationCommand({
         name: 'reload',
         description: 'Reload every command.',
         type: 1,
+        // Hidden from normal members in the command menu (admins only in the UI);
+        // the botDevelopers option below still restricts execution to developers.
+        default_member_permissions: '0',
         options: []
     },
     options: {

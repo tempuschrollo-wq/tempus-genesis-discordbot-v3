@@ -3,7 +3,8 @@ const {
     ButtonBuilder,
     ButtonStyle,
     ChatInputCommandInteraction,
-    EmbedBuilder
+    EmbedBuilder,
+    PermissionFlagsBits
 } = require("discord.js");
 const DiscordBot = require("../../client/DiscordBot");
 const ApplicationCommand = require("../../structure/ApplicationCommand");
@@ -21,6 +22,10 @@ module.exports = new ApplicationCommand({
         name: 'ticket-panel',
         description: 'Send the premium ticket panel.',
         type: 1,
+        // Staff command: hidden from normal members in the menu. Members with
+        // Manage Server see it by default; other staff roles can be granted via
+        // Server Settings > Integrations. Runtime guard below still enforces access.
+        default_member_permissions: PermissionFlagsBits.ManageGuild.toString(),
         options: []
     },
     /**

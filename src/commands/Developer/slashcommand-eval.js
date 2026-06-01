@@ -7,6 +7,9 @@ module.exports = new ApplicationCommand({
         name: 'eval',
         description: 'Execute a JavaScript code.',
         type: 1,
+        // Hidden from normal members in the command menu (admins only in the UI);
+        // the botOwner option below still restricts execution to the bot owner.
+        default_member_permissions: '0',
         options: [{
             name: 'code',
             description: 'The code to execute.',
