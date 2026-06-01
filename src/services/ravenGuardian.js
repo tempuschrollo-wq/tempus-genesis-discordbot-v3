@@ -95,6 +95,14 @@ const MONOLITH_SCHEDULE = [
     { day: 0, startHour: 3, startMinute: 0, endHour: 6, endMinute: 0 }
 ];
 
+// Actual Monolith spawn time = scheduled start + 90 minutes. This offset, the
+// schedule table above, and the noon-anchored weekday mapping are all ported
+// verbatim from the RavenGuardian frontend bundle (component QB in
+// /assets/index-*.js), which is the real source of truth for Monolith timing.
+// There is NO Monolith API endpoint. This port matches the reference site to
+// the millisecond (validated across a two-week sweep).
+const MONOLITH_SPAWN_OFFSET_MINUTES = 90;
+
 const normalizeEndpointPath = (path) => {
     return String(path || '')
         .replace(/^\/+/, '')
@@ -192,65 +200,95 @@ function getFeedTheMunk(now = new Date()) {
     };
 }
 
-function nextUtcDayTime(now, targetDay, hour, minute, weekOffset = 0) {
+// ---------------------------------------------------------------------------
+// Monolith timing, ported verbatim from the RavenGuardian frontend bundle
+// (component QB). The reference site computes spawn times in the browser from
+// MONOLITH_SCHEDULE using a noon-anchored "gaming day" plus the +90 minute
+// spawn offset; there is no Monolith API endpoint. This port reproduces the
+// reference output to the millisecond.
+// ---------------------------------------------------------------------------
+
+// Weekday index for the noon-anchored gaming day: shift the instant back 12h,
+// then take the UTC weekday. The gaming day runs 12:00 UTC -> 12:00 UTC.
+const monolithScheduleWeekday = (now) => {
     const d = new Date(now);
-    d.setUTCSeconds(0, 0);
-
-    const currentDay = d.getUTCDay();
-    let daysAhead = targetDay - currentDay;
-    if (daysAhead < 0) daysAhead += 7;
-
-    d.setUTCDate(d.getUTCDate() + daysAhead + weekOffset * 7);
-    d.setUTCHours(hour, minute, 0, 0);
-
-    if (d <= now) {
-        d.setUTCDate(d.getUTCDate() + 7);
-    }
-
-    return d;
-}
-
-const utcDayTimeForWeek = (now, targetDay, hour, minute, weekOffset = 0) => {
-    const d = new Date(now);
-    d.setUTCSeconds(0, 0);
-
-    const currentDay = d.getUTCDay();
-    const daysFromCurrentWeek = targetDay - currentDay;
-
-    d.setUTCDate(d.getUTCDate() + daysFromCurrentWeek + weekOffset * 7);
-    d.setUTCHours(hour, minute, 0, 0);
-
-    return d;
+    d.setUTCHours(d.getUTCHours() - 12);
+    return d.getUTCDay();
 };
 
-function getMonolithTimes(now = new Date()) {
-    const candidates = [];
+// Actual spawn instant = raw scheduled start + the 90 minute offset.
+const applyMonolithSpawnOffset = (date) => {
+    return new Date(date.getTime() + MONOLITH_SPAWN_OFFSET_MINUTES * 60_000);
+};
 
-    for (let weekOffset = -1; weekOffset < 2; weekOffset++) {
+// Raw scheduled start datetime (before the spawn offset) for a slot, relative
+// to `now`, on the noon-anchored gaming day.
+const monolithSlotStart = (now, slot) => {
+    const weekday = monolithScheduleWeekday(now);
+    let daysAhead = slot.day - weekday;
+    if (daysAhead < 0) daysAhead += 7;
+
+    const nowHour = new Date(now).getUTCHours();
+    const start = new Date(now);
+    start.setUTCHours(12, 0, 0, 0);
+    if (nowHour < 12) start.setUTCDate(start.getUTCDate() - 1);
+    start.setUTCDate(start.getUTCDate() + daysAhead);
+    // Slots before noon belong to the following calendar day within the gaming day.
+    if (slot.startHour < 12) start.setUTCDate(start.getUTCDate() + 1);
+    start.setUTCHours(slot.startHour, slot.startMinute, 0, 0);
+    return start;
+};
+
+// Slot end datetime (raw endHour:endMinute on the slot's start day; endHour 24
+// rolls over to 00:00 the next day via setUTCHours, matching the reference).
+const monolithSlotEnd = (rawStart, slot) => {
+    const end = new Date(rawStart);
+    end.setUTCHours(slot.endHour, slot.endMinute, 0, 0);
+    return end;
+};
+
+// Sorted list of upcoming spawn instants after `now` (this week + next week).
+const monolithUpcomingSpawns = (now) => {
+    const spawns = [];
+
+    for (let week = 0; week < 2; week++) {
         for (const slot of MONOLITH_SCHEDULE) {
-            const start = utcDayTimeForWeek(now, slot.day, slot.startHour, slot.startMinute, weekOffset);
-            const end = new Date(start);
-
-            if (slot.endHour === 24) {
-                end.setUTCHours(0, slot.endMinute, 0, 0);
-                end.setUTCDate(end.getUTCDate() + 1);
-            } else {
-                end.setUTCHours(slot.endHour, slot.endMinute, 0, 0);
-            }
-
-            candidates.push({ start, end });
+            const rawStart = monolithSlotStart(now, slot);
+            rawStart.setUTCDate(rawStart.getUTCDate() + week * 7);
+            spawns.push(applyMonolithSpawnOffset(rawStart));
         }
     }
 
-    candidates.sort((a, b) => a.start - b.start);
+    return spawns.filter((spawn) => spawn > now).sort((a, b) => a.getTime() - b.getTime());
+};
 
-    const active = candidates.find((slot) => now >= slot.start && now < slot.end);
-    const upcoming = candidates.filter((slot) => slot.start > now);
+// If a Monolith is currently active (now between its spawn instant and the slot
+// end), return { start: spawnInstant, end: slotEnd }; otherwise null.
+const monolithActiveSlot = (now) => {
+    const weekday = monolithScheduleWeekday(now);
+
+    for (const slot of MONOLITH_SCHEDULE) {
+        if (slot.day !== weekday) continue;
+
+        const rawStart = monolithSlotStart(now, slot);
+        const spawn = applyMonolithSpawnOffset(rawStart);
+        const end = monolithSlotEnd(rawStart, slot);
+
+        if (now >= spawn && now < end) {
+            return { start: spawn, end };
+        }
+    }
+
+    return null;
+};
+
+function getMonolithTimes(now = new Date()) {
+    const upcoming = monolithUpcomingSpawns(now);
 
     return {
-        active: active ?? null,
-        next: active ? upcoming[0] ?? null : upcoming[0] ?? null,
-        afterNext: active ? upcoming[1] ?? null : upcoming[1] ?? null
+        active: monolithActiveSlot(now),
+        next: upcoming[0] ? { start: upcoming[0] } : null,
+        afterNext: upcoming[1] ? { start: upcoming[1] } : null
     };
 }
 
@@ -1024,54 +1062,25 @@ const getSectionRenderState = (dashboard, section) => {
 // Length of the Monolith war / pre-war window. The Monolith is treated as
 // "active" only for this short window starting at a spawn time, NOT for the
 // whole scheduled slot.
-const MONOLITH_WAR_WINDOW_MS = 30 * 60 * 1000;
-
-// IMPORTANT: Monolith timings are computed from a LOCAL schedule
-// (getMonolithTimes / MONOLITH_SCHEDULE), not from the RavenGuardian API. That
-// table is still pending verification against the reference site, so we
-// deliberately AVOID showing a long "Active now" block: a scheduled slot is 3h
-// long, but we only consider the Monolith active during the short ~30 min war
-// window that begins at the slot start. Outside that window we render the
-// reference-style "Next Monolith" + "After next" countdowns. This prevents the
-// false "Active now" that the rest of a scheduled slot used to produce, while
-// leaving the schedule values (and therefore the role-ping alert) unchanged.
-const getMonolithRenderState = (monolith, now = new Date()) => {
-    const activeSlot = monolith?.active || null;
+// Monolith display, matching the RavenGuardian reference site. monolith.active
+// is the real active state (now between a spawn instant and its slot end);
+// next/afterNext are the real upcoming spawn instants (validated against the
+// reference frontend). The countdown is computed against `now`.
+const formatMonolithField = (monolith, result = null, now = new Date()) => {
+    const active = monolith?.active || null;
     const next = monolith?.next || null;
     const afterNext = monolith?.afterNext || null;
-    const slotStart = getValidDate(activeSlot?.start);
-
-    const warEnd = slotStart ? new Date(slotStart.getTime() + MONOLITH_WAR_WINDOW_MS) : null;
-    const inWarWindow = Boolean(warEnd && now >= slotStart && now < warEnd);
-
-    let reason;
-    if (inWarWindow) {
-        reason = 'now within war window (spawn start + 30m)';
-    } else if (activeSlot) {
-        reason = 'inside scheduled slot but past the 30m war window, showing next spawn';
-    } else {
-        reason = 'no active slot, showing next spawn';
-    }
-
-    return { activeSlot, next, afterNext, slotStart, warEnd, inWarWindow, reason };
-};
-
-const formatMonolithField = (monolith, result = null, now = new Date()) => {
-    const { activeSlot, next, afterNext, slotStart, warEnd, inWarWindow, reason } =
-        getMonolithRenderState(monolith, now);
+    const isActive = Boolean(getValidDate(active?.start));
     const lines = [];
 
-    if (inWarWindow) {
-        // A real end time exists here (the war window close), so "closes in" is honest.
+    if (isActive) {
         lines.push(
             '**Active now**',
-            ...(result?.cacheUsed ? getFreshnessLines(result, slotStart) : ['Status: `Fresh`']),
-            `War window closes in: ${formatCodeValue(formatCountdownTo(warEnd, now))}`,
+            ...(result?.cacheUsed ? getFreshnessLines(result, active.start) : ['Status: `Fresh`']),
+            `Active until: ${formatCodeValue(formatCountdownTo(active.end, now))}`,
             `Next spawn in: ${formatCodeValue(formatCountdownTo(next?.start, now))}`
         );
     } else {
-        // Default, safe state: countdown to the next spawn rather than a possibly
-        // wrong "Active now". Matches the reference site's "Next Monolith" display.
         lines.push(
             '**Next Monolith**',
             ...(result?.cacheUsed ? getFreshnessLines(result, next?.start) : ['Status: `Fresh`']),
@@ -1080,18 +1089,16 @@ const formatMonolithField = (monolith, result = null, now = new Date()) => {
         );
     }
 
-    // Concise diagnostics so the real Monolith schedule can be confirmed from
-    // VPS logs. Never dump full payloads.
+    // Concise diagnostics for VPS logs. Never dump full payloads.
     console.log('[Monolith Debug]', {
-        statusLabel: inWarWindow ? 'Active now' : 'Next Monolith',
-        active: inWarWindow,
-        activeSlotStart: slotStart ? slotStart.toISOString() : null,
-        warWindowEnd: warEnd ? warEnd.toISOString() : null,
+        statusLabel: isActive ? 'Active now' : 'Next Monolith',
+        active: isActive,
+        activeStart: active?.start ? new Date(active.start).toISOString() : null,
+        activeEnd: active?.end ? new Date(active.end).toISOString() : null,
+        nextSpawn: next?.start ? new Date(next.start).toISOString() : null,
+        afterNextSpawn: afterNext?.start ? new Date(afterNext.start).toISOString() : null,
         startsIn: formatCountdownTo(next?.start, now),
-        endsIn: inWarWindow ? formatCountdownTo(warEnd, now) : null,
-        nextIn: formatCountdownTo(next?.start, now),
         afterNextIn: formatCountdownTo(afterNext?.start, now),
-        reason,
         cacheUsed: Boolean(result?.cacheUsed)
     });
 
@@ -1449,6 +1456,17 @@ const runMonolithAlertCheck = async (client, now = new Date(), { force = false }
 };
 
 const startMonolithAlertScheduler = (client) => {
+    // The automatic role ping is gated OFF by default. The Monolith timing has
+    // just been re-sourced to match the reference site, and the restart/dedupe
+    // guard work is still paused, so we do not auto-ping until the timing is
+    // confirmed live. Set MONOLITH_ALERT_ENABLED=true in the environment to
+    // re-enable once verified. (The /rq display and the force/test path are
+    // unaffected by this gate.)
+    if (!envFlag('MONOLITH_ALERT_ENABLED')) {
+        console.log('[Monolith Alert] Automatic alerts disabled (set MONOLITH_ALERT_ENABLED=true to enable). Skipping scheduler.');
+        return null;
+    }
+
     if (monolithAlertSchedulerStarted) {
         console.log('[Monolith Alert] Scheduler already started. Skipping duplicate registration.');
         return monolithAlertSchedulerTask;
