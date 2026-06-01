@@ -1,3 +1,5 @@
+const fs = require("fs");
+const path = require("path");
 const { createHash, webcrypto } = require("crypto");
 const { TextDecoder } = require("util");
 const { EmbedBuilder } = require("discord.js");
@@ -25,6 +27,10 @@ const RAVEN_GUARDIAN_IMAGE_URL = 'https://media.discordapp.net/attachments/13034
 const MONOLITH_ALERT_THREAD_ID = '1475368989604446348';
 const RQ_GUILD_MEMBER_ROLE_ID = '1352760936427159664';
 const MONOLITH_ALERT_SCHEDULE = '* * * * *';
+const MONOLITH_ALERT_IMAGE_NAME = 'raven-monolith-alert.png';
+const MONOLITH_ALERT_IMAGE_PATH = path.join(__dirname, '..', 'assets', MONOLITH_ALERT_IMAGE_NAME);
+const STALE_WARNING_MS = 12 * 60 * 60 * 1000;
+const STALE_CRITICAL_MS = 24 * 60 * 60 * 1000;
 let ravenGuardianSchedulerStarted = false;
 let ravenGuardianSchedulerTask = null;
 let monolithAlertSchedulerStarted = false;
@@ -143,6 +149,18 @@ const getUsefulResponseHeaders = (headers) => {
 const formatError = (err) => {
     if (err?.name === 'AbortError') return 'Request timed out after 15 seconds.';
     return err?.message || String(err);
+};
+
+const formatDuration = (ms) => {
+    const totalMinutes = Math.max(0, Math.floor(Number(ms || 0) / 60_000));
+
+    if (totalMinutes <= 0) return 'Now';
+
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+
+    if (hours <= 0) return `${minutes}m`;
+    return `${hours}h ${String(minutes).padStart(2, '0')}m`;
 };
 
 const envFlag = (name) => {
@@ -372,7 +390,11 @@ const fetchRavenGuardianEndpoint = async (path) => {
                 headers: getUsefulResponseHeaders(response.headers)
             });
 
-            throw new Error(`HTTP ${response.status} ${response.statusText || ''}`.trim());
+            const error = new Error(`HTTP ${response.status} ${response.statusText || ''}`.trim());
+            error.status = response.status;
+            error.statusText = response.statusText;
+            error.endpoint = endpoint;
+            throw error;
         }
 
         if (contentType.toLowerCase().includes('application/json')) {
@@ -467,6 +489,18 @@ const normalizeSingleObjectPayload = (payload, keys) => {
     return findUsableObject(payload, keys);
 };
 
+const describePayloadShape = (payload) => {
+    if (Array.isArray(payload)) {
+        return `array length=${payload.length}; firstKeys=${getFirstArrayItemKeys(payload).join(', ') || 'none'}`;
+    }
+
+    if (isPlainObject(payload)) {
+        return `keys=${Object.keys(payload).slice(0, 12).join(', ') || 'none'}`;
+    }
+
+    return `type=${typeof payload}`;
+};
+
 const getLatestQuestPriceItem = (tokenPriceHistory) => {
     const immutablePrices = tokenPriceHistory?.Immutable;
     return Array.isArray(immutablePrices) && immutablePrices.length ? immutablePrices[0] : null;
@@ -535,9 +569,11 @@ const buildSectionResult = ({
     endpoint = null,
     data = null,
     fetchSuccess = false,
+    httpStatus = null,
     parserUsable = false,
     cacheUsed = false,
     cachedAt = null,
+    checkedAt = new Date().toISOString(),
     reason = null
 }) => {
     const result = {
@@ -545,17 +581,24 @@ const buildSectionResult = ({
         endpoint,
         data,
         fetchSuccess,
+        httpStatus,
         parserUsable,
         cacheUsed,
         cachedAt,
+        checkedAt,
         reason
     };
+    const cacheAgeMs = cacheUsed && cachedAt
+        ? new Date(checkedAt).getTime() - new Date(cachedAt).getTime()
+        : null;
 
     console.log('[RavenGuardian Section]', {
         section,
         fetch: fetchSuccess ? 'success' : 'fail',
+        httpStatus,
         parserUsable,
         cacheUsed,
+        cacheAge: cacheAgeMs === null || Number.isNaN(cacheAgeMs) ? null : formatDuration(cacheAgeMs),
         reason: reason || null
     });
 
@@ -566,6 +609,7 @@ const buildSectionResultWithCacheFallback = ({
     section,
     endpoint = null,
     fetchSuccess = false,
+    httpStatus = null,
     parserUsable = false,
     reason
 }) => {
@@ -577,6 +621,7 @@ const buildSectionResultWithCacheFallback = ({
             endpoint,
             data: cached.data,
             fetchSuccess,
+            httpStatus,
             parserUsable,
             cacheUsed: true,
             cachedAt: cached.cachedAt,
@@ -589,6 +634,7 @@ const buildSectionResultWithCacheFallback = ({
         endpoint,
         data: null,
         fetchSuccess,
+        httpStatus,
         parserUsable,
         cacheUsed: false,
         reason
@@ -610,6 +656,7 @@ const fetchEndpointSection = async ({
                 section,
                 endpoint,
                 fetchSuccess: true,
+                httpStatus: result.status,
                 parserUsable: false,
                 reason: 'Decoded payload is not usable yet.'
             });
@@ -623,8 +670,9 @@ const fetchEndpointSection = async ({
                 section,
                 endpoint,
                 fetchSuccess: true,
+                httpStatus: result.status,
                 parserUsable: false,
-                reason: 'Decoded payload did not contain usable section data.'
+                reason: `Decoded payload did not contain usable section data. Shape: ${describePayloadShape(payload)}`
             });
         }
 
@@ -635,6 +683,7 @@ const fetchEndpointSection = async ({
             endpoint,
             data: normalizedPayload,
             fetchSuccess: true,
+            httpStatus: result.status,
             parserUsable: true,
             cacheUsed: false
         });
@@ -643,6 +692,7 @@ const fetchEndpointSection = async ({
             section,
             endpoint,
             fetchSuccess: false,
+            httpStatus: err?.status || null,
             parserUsable: false,
             reason: formatError(err)
         });
@@ -800,6 +850,7 @@ const getRavenGuardianDashboard = async () => {
         const result = buildSectionResultWithCacheFallback({
             section: task.section,
             fetchSuccess: false,
+            httpStatus: settledResult.reason?.status || null,
             parserUsable: false,
             reason: formatError(settledResult.reason)
         });
@@ -832,8 +883,12 @@ const summarizeRavenGuardianDashboard = (dashboard) => {
             section,
             available: Boolean(result?.data),
             fetch: result?.fetchSuccess ? 'success' : 'fail',
+            httpStatus: result?.httpStatus || null,
             parserUsable: Boolean(result?.parserUsable),
             cacheUsed: Boolean(result?.cacheUsed),
+            cacheAge: result?.cacheUsed && result?.cachedAt
+                ? formatDuration(new Date(result.checkedAt || Date.now()).getTime() - new Date(result.cachedAt).getTime())
+                : null,
             reason: result?.reason || null
         };
     });
@@ -878,6 +933,57 @@ const formatUtcTime = (value) => {
     return `${day} ${month} ${year} • ${hour}:${minute} UTC`;
 };
 
+const getValidDate = (value) => {
+    if (!value) return null;
+
+    const date = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+};
+
+const formatCountdownTo = (value, now = new Date()) => {
+    const date = getValidDate(value);
+    if (!date) return 'Unknown';
+
+    return formatDuration(date.getTime() - now.getTime());
+};
+
+const getFreshnessLines = (result, sourceTimestamp, freshLabel = 'Last update') => {
+    const sourceDate = getValidDate(sourceTimestamp);
+    const checkedDate = getValidDate(result?.checkedAt) || new Date();
+
+    if (result?.cacheUsed) {
+        const ageMs = sourceDate
+            ? checkedDate.getTime() - sourceDate.getTime()
+            : null;
+        const lines = [
+            'Status: `Last known`',
+            `Last data update: ${formatCodeValue(formatUtcTime(sourceTimestamp))}`,
+            `Bot checked: ${formatCodeValue(formatUtcTime(checkedDate))}`,
+            `Data age: ${formatCodeValue(ageMs === null ? 'Unknown' : formatDuration(ageMs))}`
+        ];
+
+        if (ageMs !== null && ageMs >= STALE_CRITICAL_MS) {
+            lines.push('Data stale, check manually');
+        } else if (ageMs !== null && ageMs >= STALE_WARNING_MS) {
+            lines.push('Data may be stale');
+        }
+
+        return lines;
+    }
+
+    if (result && (!result.fetchSuccess || !result.parserUsable)) {
+        return [
+            'Status: `Unavailable`',
+            `Reason: ${formatCodeValue(result.reason || 'Unknown')}`
+        ];
+    }
+
+    return [
+        'Status: `Fresh`',
+        `${freshLabel}: ${formatCodeValue(formatUtcTime(sourceTimestamp))}`
+    ];
+};
+
 const getLatestImmutablePrice = (tokenPriceHistory) => getLatestQuestPriceItem(tokenPriceHistory);
 
 const formatPrice = (priceUSD) => {
@@ -909,15 +1015,7 @@ const getSectionRenderState = (dashboard, section) => {
     };
 };
 
-const appendLastKnownStatus = (lines, result) => {
-    if (result?.cacheUsed) {
-        lines.push('Status: `Last known`');
-    }
-
-    return lines;
-};
-
-const formatMonolithField = (monolith, result = null) => {
+const formatMonolithField = (monolith, result = null, now = new Date()) => {
     const active = monolith?.active;
     const next = monolith?.next;
     const lines = [];
@@ -925,17 +1023,19 @@ const formatMonolithField = (monolith, result = null) => {
     if (active) {
         lines.push(
             '**Active now**',
-            `Ends: ${formatCodeValue(formatUtcTime(active.end))}`,
-            `Next: ${formatCodeValue(formatUtcTime(next?.start))}`
+            ...(result?.cacheUsed ? getFreshnessLines(result, active.start) : ['Status: `Fresh`']),
+            `Ends in: ${formatCodeValue(formatCountdownTo(active.end, now))}`,
+            `Next spawn in: ${formatCodeValue(formatCountdownTo(next?.start, now))}`
         );
     } else {
         lines.push(
             '**Not active**',
-            `Next spawn: ${formatCodeValue(formatUtcTime(next?.start))}`
+            ...(result?.cacheUsed ? getFreshnessLines(result, next?.start) : ['Status: `Fresh`']),
+            `Starts in: ${formatCodeValue(formatCountdownTo(next?.start, now))}`
         );
     }
 
-    return appendLastKnownStatus(lines, result).join('\n');
+    return lines.join('\n');
 };
 
 const buildRavenGuardianSectionMap = (dashboard) => {
@@ -954,26 +1054,26 @@ const buildRavenGuardianSectionMap = (dashboard) => {
     return {
         bounty: {
             name: '🔥 Boss Bounty',
-            value: appendLastKnownStatus([
+            value: [
                 formatBoldValue(bossbounty.boss),
-                `Last update: ${formatCodeValue(formatUtcTime(bossbounty.updatedAt))}`
-            ], bossState.result).join('\n')
+                ...getFreshnessLines(bossState.result, bossbounty.updatedAt)
+            ].join('\n')
         },
         tyrant: {
             name: '👑 Tyrant Boss',
-            value: appendLastKnownStatus([
+            value: [
                 formatBoldValue(tyrant.tyrant),
                 `Region: ${formatCodeValue(tyrant.region)}`,
-                `Last update: ${formatCodeValue(formatUtcTime(tyrant.updatedAt))}`
-            ], tyrantState.result).join('\n')
+                ...getFreshnessLines(tyrantState.result, tyrant.updatedAt)
+            ].join('\n')
         },
         expedition: {
             name: '🧭 Expedition',
-            value: appendLastKnownStatus([
+            value: [
                 formatBoldValue(expedition.expedition),
                 `Region: ${formatCodeValue(expedition.region)}`,
-                `Last update: ${formatCodeValue(formatUtcTime(expedition.updatedAt))}`
-            ], expeditionState.result).join('\n')
+                ...getFreshnessLines(expeditionState.result, expedition.updatedAt)
+            ].join('\n')
         },
         monolith: {
             name: '⏳ Monolith',
@@ -981,23 +1081,23 @@ const buildRavenGuardianSectionMap = (dashboard) => {
         },
         quest: {
             name: '🍲 Feed the Munk',
-            value: appendLastKnownStatus([
+            value: [
                 formatBoldValue(feedTheMunk.profession),
-                `Current rotation since: ${formatCodeValue(formatUtcTime(feedTheMunk.anchorTimeUtc))}`
-            ], feedTheMunkState.result).join('\n')
+                ...getFreshnessLines(feedTheMunkState.result, feedTheMunk.anchorTimeUtc, 'Current rotation since')
+            ].join('\n')
         },
         token: {
             name: '💰 QUEST Price',
-            value: appendLastKnownStatus([
+            value: [
                 formatBoldValue(formatPrice(latestImmutable?.priceUSD)),
-                `Price update: ${formatCodeValue(formatUtcTime(latestImmutable?.updatedAt))}`
-            ], questPriceState.result).join('\n')
+                ...getFreshnessLines(questPriceState.result, latestImmutable?.updatedAt, 'Price update')
+            ].join('\n')
         }
     };
 };
 
 const getRavenGuardianFieldKeys = (type = 'all') => {
-    if (type === 'all') {
+    if (type === 'all' || type === 'call') {
         return ['bounty', 'tyrant', 'expedition', 'monolith', 'quest', 'token'];
     }
 
@@ -1028,15 +1128,19 @@ const formatRavenGuardianEmbed = (data) => {
 };
 
 const formatRavenGuardianSectionEmbed = (dashboard, type = 'all') => {
-    const fields = buildRavenGuardianFields(dashboard, type);
+    const normalizedType = type === 'call' ? 'all' : type;
+    const fields = buildRavenGuardianFields(dashboard, normalizedType);
+    const footerText = normalizedType === 'all'
+        ? 'Tempus Genesis • RavenQuest System • Use /rq call for the latest RavenQuest snapshot.'
+        : 'Tempus Genesis • RavenQuest System';
     const embed = new EmbedBuilder()
         .setColor('#D4AF37')
-        .setTitle(type === 'all' ? 'RavenQuest Snapshot' : fields[0]?.name || 'RavenQuest Snapshot')
+        .setTitle(normalizedType === 'all' ? 'RavenQuest Snapshot' : fields[0]?.name || 'RavenQuest Snapshot')
         .addFields(fields)
-        .setFooter({ text: 'Tempus Genesis • RavenQuest System' })
+        .setFooter({ text: footerText })
         .setTimestamp();
 
-    if (type === 'all') {
+    if (normalizedType === 'all') {
         embed.setDescription('Latest RavenQuest rotation snapshot.');
     }
 
@@ -1055,16 +1159,15 @@ const formatRavenGuardianFallbackEmbed = () => {
         .setTimestamp();
 };
 
-const formatMonolithAlertEmbed = () => {
+const formatMonolithAlertEmbed = ({ includeImage = true } = {}) => {
     const roleMention = `<@&${RQ_GUILD_MEMBER_ROLE_ID}>`;
-
-    return new EmbedBuilder()
+    const embed = new EmbedBuilder()
         .setColor('#D4AF37')
         .setTitle('⌛ Monolith has awakened')
         .setDescription([
             roleMention,
             '',
-            'The Monolith is active. The war window has begin!',
+            'The Monolith is active. The war window opens in about 30 minutes.',
             '',
             'RQ Guild Members, prepare your route, gather your party, and be ready to contest the area.'
         ].join('\n'))
@@ -1087,6 +1190,38 @@ const formatMonolithAlertEmbed = () => {
         )
         .setFooter({ text: 'Tempus Genesis • RavenQuest Alert' })
         .setTimestamp();
+
+    if (includeImage) {
+        embed.setImage(`attachment://${MONOLITH_ALERT_IMAGE_NAME}`);
+    }
+
+    return embed;
+};
+
+const buildMonolithAlertPayload = ({ includeImage = true } = {}) => {
+    const roleMention = `<@&${RQ_GUILD_MEMBER_ROLE_ID}>`;
+    const imageExists = fs.existsSync(MONOLITH_ALERT_IMAGE_PATH);
+    const shouldAttachImage = includeImage && imageExists;
+
+    if (includeImage && !imageExists) {
+        console.warn(`[Monolith Alert] Image asset missing at ${MONOLITH_ALERT_IMAGE_PATH}. Sending alert without image.`);
+    }
+
+    return {
+        content: roleMention,
+        embeds: [formatMonolithAlertEmbed({ includeImage: shouldAttachImage })],
+        files: shouldAttachImage
+            ? [
+                {
+                    attachment: MONOLITH_ALERT_IMAGE_PATH,
+                    name: MONOLITH_ALERT_IMAGE_NAME
+                }
+            ]
+            : [],
+        allowedMentions: {
+            roles: [RQ_GUILD_MEMBER_ROLE_ID]
+        }
+    };
 };
 
 const isChannelSendable = (channel) => {
@@ -1131,15 +1266,25 @@ const sendMonolithActiveAlert = async (client) => {
     const channel = await getMonolithAlertChannel(client);
     if (!channel) return false;
 
-    const roleMention = `<@&${RQ_GUILD_MEMBER_ROLE_ID}>`;
+    const payload = buildMonolithAlertPayload({ includeImage: true });
 
-    await channel.send({
-        content: roleMention,
-        embeds: [formatMonolithAlertEmbed()],
-        allowedMentions: {
-            roles: [RQ_GUILD_MEMBER_ROLE_ID]
+    try {
+        await channel.send(payload);
+    } catch (err) {
+        if (!payload.files?.length) {
+            console.warn('[Monolith Alert] Failed to send alert:', formatError(err));
+            return false;
         }
-    });
+
+        console.warn('[Monolith Alert] Failed to send alert image attachment. Retrying without image:', formatError(err));
+
+        const fallbackSent = await channel.send(buildMonolithAlertPayload({ includeImage: false })).then(() => true).catch((sendErr) => {
+            console.warn('[Monolith Alert] Failed to send alert without image:', formatError(sendErr));
+            return false;
+        });
+
+        if (!fallbackSent) return false;
+    }
 
     console.log(`[Monolith Alert] Active alert sent to thread ${MONOLITH_ALERT_THREAD_ID}.`);
     return true;
@@ -1308,6 +1453,7 @@ module.exports = {
     getRavenGuardianSectionDashboard,
     summarizeRavenGuardianDashboard,
     logRavenGuardianDashboardSummary,
+    formatDuration,
     formatUtcTime,
     formatRavenGuardianEmbed,
     formatRavenGuardianSectionEmbed,

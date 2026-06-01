@@ -20,6 +20,7 @@ module.exports = new ApplicationCommand({
                 type: 3,
                 required: true,
                 choices: [
+                    { name: 'call', value: 'call' },
                     { name: 'all', value: 'all' },
                     { name: 'monolith', value: 'monolith' },
                     { name: 'quest', value: 'quest' },
@@ -40,12 +41,12 @@ module.exports = new ApplicationCommand({
 
         try {
             const type = interaction.options.getString('type');
-            const dashboard = type === 'all'
+            const dashboard = type === 'all' || type === 'call'
                 ? await getRavenGuardianDashboard()
                 : await getRavenGuardianSectionDashboard(type);
 
-            if (type === 'all') {
-                logRavenGuardianDashboardSummary(dashboard, '/rq all');
+            if (type === 'all' || type === 'call') {
+                logRavenGuardianDashboardSummary(dashboard, `/rq ${type}`);
             }
 
             await interaction.editReply({
