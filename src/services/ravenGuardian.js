@@ -22,8 +22,14 @@ const TEXT_DECODER = new TextDecoder();
 const RAVEN_GUARDIAN_SCHEDULE = '0 8,20 * * *';
 const RAVEN_GUARDIAN_TIMEZONE = 'Asia/Jakarta';
 const RAVEN_GUARDIAN_IMAGE_URL = 'https://media.discordapp.net/attachments/1303479444442316820/1508993810653515936/98bdd4d2-40db-48f5-acfd-71373f6f36b0.png?ex=6a178f80&is=6a163e00&hm=1800c3af5e20fa54dfbefd50f6d33a0a22aef2001fbc955b20d6ad39f831c1b2&=&format=webp&quality=lossless&width=1392&height=464';
+const MONOLITH_ALERT_THREAD_ID = '1475368989604446348';
+const RQ_GUILD_MEMBER_ROLE_ID = '1352760936427159664';
+const MONOLITH_ALERT_SCHEDULE = '* * * * *';
 let ravenGuardianSchedulerStarted = false;
 let ravenGuardianSchedulerTask = null;
+let monolithAlertSchedulerStarted = false;
+let monolithAlertSchedulerTask = null;
+let lastMonolithAlertSlotKey = null;
 
 const SECTION_KEYS = {
     bossBounty: 'bossBounty',
@@ -1049,6 +1055,142 @@ const formatRavenGuardianFallbackEmbed = () => {
         .setTimestamp();
 };
 
+const formatMonolithAlertEmbed = () => {
+    const roleMention = `<@&${RQ_GUILD_MEMBER_ROLE_ID}>`;
+
+    return new EmbedBuilder()
+        .setColor('#D4AF37')
+        .setTitle('⌛ Monolith has awakened')
+        .setDescription([
+            roleMention,
+            '',
+            'The Monolith is active. The war window has begin!',
+            '',
+            'RQ Guild Members, prepare your route, gather your party, and be ready to contest the area.'
+        ].join('\n'))
+        .addFields(
+            {
+                name: 'Status',
+                value: 'Active',
+                inline: false
+            },
+            {
+                name: 'War Window',
+                value: 'About 30 minutes',
+                inline: false
+            },
+            {
+                name: 'Call',
+                value: 'Rally and move together',
+                inline: false
+            }
+        )
+        .setFooter({ text: 'Tempus Genesis • RavenQuest Alert' })
+        .setTimestamp();
+};
+
+const isChannelSendable = (channel) => {
+    if (!channel) return false;
+    if (typeof channel.isSendable === 'function') return channel.isSendable();
+
+    return typeof channel.send === 'function'
+        && (typeof channel.isTextBased !== 'function' || channel.isTextBased());
+};
+
+const getMonolithAlertChannel = async (client) => {
+    const channel = await client.channels.fetch(MONOLITH_ALERT_THREAD_ID).catch((err) => {
+        console.warn(`[Monolith Alert] Failed to fetch alert thread ${MONOLITH_ALERT_THREAD_ID}:`, formatError(err));
+        return null;
+    });
+
+    if (!channel) {
+        console.warn(`[Monolith Alert] Alert thread ${MONOLITH_ALERT_THREAD_ID} was not found.`);
+        return null;
+    }
+
+    if (channel.archived) {
+        console.warn(`[Monolith Alert] Alert thread ${MONOLITH_ALERT_THREAD_ID} is archived. Skipping alert.`);
+        return null;
+    }
+
+    if (typeof channel.join === 'function' && channel.joinable) {
+        await channel.join().catch((err) => {
+            console.warn(`[Monolith Alert] Failed to join thread ${MONOLITH_ALERT_THREAD_ID}:`, formatError(err));
+        });
+    }
+
+    if (!isChannelSendable(channel)) {
+        console.warn(`[Monolith Alert] Alert thread ${MONOLITH_ALERT_THREAD_ID} is not sendable. Skipping alert.`);
+        return null;
+    }
+
+    return channel;
+};
+
+const sendMonolithActiveAlert = async (client) => {
+    const channel = await getMonolithAlertChannel(client);
+    if (!channel) return false;
+
+    const roleMention = `<@&${RQ_GUILD_MEMBER_ROLE_ID}>`;
+
+    await channel.send({
+        content: roleMention,
+        embeds: [formatMonolithAlertEmbed()],
+        allowedMentions: {
+            roles: [RQ_GUILD_MEMBER_ROLE_ID]
+        }
+    });
+
+    console.log(`[Monolith Alert] Active alert sent to thread ${MONOLITH_ALERT_THREAD_ID}.`);
+    return true;
+};
+
+const getMonolithAlertSlotKey = (activeSlot) => {
+    if (!activeSlot?.start) return null;
+
+    const start = activeSlot.start instanceof Date
+        ? activeSlot.start
+        : new Date(activeSlot.start);
+
+    if (Number.isNaN(start.getTime())) return null;
+    return start.toISOString();
+};
+
+const runMonolithAlertCheck = async (client, now = new Date()) => {
+    const monolith = getMonolithTimes(now);
+    const activeSlotKey = getMonolithAlertSlotKey(monolith.active);
+
+    if (!activeSlotKey) return false;
+    if (activeSlotKey === lastMonolithAlertSlotKey) return false;
+
+    const sent = await sendMonolithActiveAlert(client);
+
+    if (sent) {
+        lastMonolithAlertSlotKey = activeSlotKey;
+    }
+
+    return sent;
+};
+
+const startMonolithAlertScheduler = (client) => {
+    if (monolithAlertSchedulerStarted) {
+        console.log('[Monolith Alert] Scheduler already started. Skipping duplicate registration.');
+        return monolithAlertSchedulerTask;
+    }
+
+    monolithAlertSchedulerStarted = true;
+    monolithAlertSchedulerTask = cron.schedule(MONOLITH_ALERT_SCHEDULE, () => {
+        runMonolithAlertCheck(client).catch((err) => {
+            console.error('[Monolith Alert] Scheduled check crashed:', err);
+        });
+    }, {
+        timezone: 'UTC'
+    });
+
+    console.log(`[Monolith Alert] Started cron ${MONOLITH_ALERT_SCHEDULE} (UTC), target thread ${MONOLITH_ALERT_THREAD_ID}.`);
+    return monolithAlertSchedulerTask;
+};
+
 const getRavenGuardianChannel = async (client) => {
     const channelId = process.env.RAVENGUARDIAN_CHANNEL_ID?.trim();
 
@@ -1132,6 +1274,7 @@ const startRavenGuardianScheduler = (client) => {
     });
 
     console.log(`[RavenGuardian Scheduler] Started cron ${RAVEN_GUARDIAN_SCHEDULE} (${RAVEN_GUARDIAN_TIMEZONE}).`);
+    startMonolithAlertScheduler(client);
 
     if (envFlag('RAVENGUARDIAN_RUN_ON_STARTUP')) {
         sendRavenGuardianUpdate(client, {
@@ -1168,6 +1311,11 @@ module.exports = {
     formatUtcTime,
     formatRavenGuardianEmbed,
     formatRavenGuardianSectionEmbed,
+    formatMonolithAlertEmbed,
+    getMonolithAlertChannel,
+    sendMonolithActiveAlert,
+    runMonolithAlertCheck,
+    startMonolithAlertScheduler,
     sendRavenGuardianUpdate,
     startRavenGuardianScheduler
 };
